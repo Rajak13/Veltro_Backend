@@ -1,3 +1,5 @@
+using Veltro.DTOs.Response.Invoice;
+
 namespace Veltro.DTOs.Response.Customer;
 
 /// <summary>Customer purchase and service history.</summary>
@@ -17,6 +19,8 @@ public class PurchaseHistoryItemDto
     public decimal TotalAmount { get; set; }
     public decimal DiscountApplied { get; set; }
     public bool IsPaid { get; set; }
+    public string StaffName { get; set; } = string.Empty;
+    public List<InvoiceItemDto> Items { get; set; } = new();
 }
 
 /// <summary>Summary of a single appointment in history.</summary>

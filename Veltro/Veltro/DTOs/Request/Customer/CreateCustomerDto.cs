@@ -39,4 +39,7 @@ public class CreateVehicleDto
     public string? RegistrationNumber { get; set; }
 
     public int Mileage { get; set; }
+
+    /// <summary>Optional Base64-encoded image of the vehicle.</summary>
+    public string? ImageUrl { get; set; }
 }

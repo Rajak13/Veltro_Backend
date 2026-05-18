@@ -13,10 +13,12 @@ namespace Veltro.Controllers;
 public class InvoiceController : ControllerBase
 {
     private readonly IInvoiceService _invoiceService;
+    private readonly ICustomerService _customerService;
 
-    public InvoiceController(IInvoiceService invoiceService)
+    public InvoiceController(IInvoiceService invoiceService, ICustomerService customerService)
     {
         _invoiceService = invoiceService;
+        _customerService = customerService;
     }
 
     // ─── Purchase Invoices (Admin) ────────────────────────────────────────────
@@ -96,13 +98,22 @@ public class InvoiceController : ControllerBase
 
     /// <summary>Returns a single sales invoice by ID.</summary>
     [HttpGet("sales/{id:guid}")]
-    [Authorize(Roles = "Admin,Staff")]
+    [Authorize(Roles = "Admin,Staff,Customer")]
     public async Task<IActionResult> GetSalesById(Guid id)
     {
         var invoice = await _invoiceService.GetSalesInvoiceByIdAsync(id);
-        return invoice == null
-            ? NotFound(ApiResponse<object>.Fail("Invoice not found."))
-            : Ok(ApiResponse<object>.Ok(invoice));
+        if (invoice == null)
+            return NotFound(ApiResponse<object>.Fail("Invoice not found."));
+
+        if (User.IsInRole("Customer"))
+        {
+            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var customer = await _customerService.GetCustomerByUserIdAsync(userId);
+            if (customer == null || invoice.CustomerId != customer.CustomerId)
+                return NotFound(ApiResponse<object>.Fail("Invoice not found."));
+        }
+
+        return Ok(ApiResponse<object>.Ok(invoice));
     }
 
     /// <summary>Sends the sales invoice as a formatted HTML email to the customer via MailKit.</summary>

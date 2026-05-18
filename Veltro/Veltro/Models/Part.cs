@@ -31,6 +31,9 @@ public class Part
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>Optional Base64-encoded image of the part (stored as data URL).</summary>
+    public string? ImageUrl { get; set; }
+
     // Navigation
     public Vendor Vendor { get; set; } = null!;
     public ICollection<PurchaseInvoiceItem> PurchaseInvoiceItems { get; set; } = new List<PurchaseInvoiceItem>();

@@ -6,17 +6,19 @@ using Veltro.Services.Interfaces;
 
 namespace Veltro.Controllers;
 
-/// <summary>Handles user authentication and customer self-registration.</summary>
+/// <summary>Handles user authentication, customer self-registration, and OTP email verification.</summary>
 [ApiController]
 [Route("api/auth")]
 [AllowAnonymous]
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
+    private readonly IOtpService _otpService;
 
-    public AuthController(IAuthService authService)
+    public AuthController(IAuthService authService, IOtpService otpService)
     {
         _authService = authService;
+        _otpService = otpService;
     }
 
     /// <summary>Authenticates a user and returns a JWT token.</summary>
@@ -36,7 +38,46 @@ public class AuthController : ControllerBase
         }
     }
 
-    /// <summary>Registers a new customer account.</summary>
+    /// <summary>
+    /// Step 1 of registration — sends a 6-digit OTP to the provided email.
+    /// Call this before /register.
+    /// </summary>
+    [HttpPost("send-otp")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SendOtp([FromBody] SendOtpRequestDto dto)
+    {
+        try
+        {
+            await _otpService.SendOtpAsync(dto.Email);
+            return Ok(ApiResponse<object>.Ok(new { }, "OTP sent to your email. It expires in 10 minutes."));
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(ApiResponse<object>.Fail($"Failed to send OTP: {ex.Message}"));
+        }
+    }
+
+    /// <summary>
+    /// Step 2 of registration — verifies the OTP entered by the user.
+    /// Returns 200 on success; the OTP is consumed and cannot be reused.
+    /// </summary>
+    [HttpPost("verify-otp")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public IActionResult VerifyOtp([FromBody] VerifyOtpRequestDto dto)
+    {
+        var valid = _otpService.VerifyOtp(dto.Email, dto.Otp);
+        if (!valid)
+            return BadRequest(ApiResponse<object>.Fail("Invalid or expired OTP. Please request a new one."));
+
+        return Ok(ApiResponse<object>.Ok(new { verified = true }, "Email verified successfully."));
+    }
+
+    /// <summary>
+    /// Step 3 of registration — creates the customer account.
+    /// The frontend must have successfully verified the OTP before calling this.
+    /// </summary>
     [HttpPost("register")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Veltro.Models;
 
 namespace Veltro.Data;
@@ -159,7 +160,8 @@ public static class Seeder
             ("Cabin Air Filter", "HEPA cabin air filter", 1100.00m, 35, 20, 2),
             ("Spark Plugs (Set of 4)", "Iridium spark plugs", 2400.00m, 18, 10, 1),
             ("Battery 12V 65Ah", "Maintenance-free car battery", 8500.00m, 12, 8, 2),
-            ("Wiper Blades (Pair)", "All-season wiper blades", 650.00m, 8, 15, 2),
+            ("Wiper Blades (Pair)", "All-season wiper blades", 650.00m, 6, 15, 2),
+            ("Clutch Plate", "Heavy-duty clutch plate assembly", 12500.00m, 4, 10, 0),
             ("Transmission Fluid", "Automatic transmission fluid ATF", 1800.00m, 35, 20, 0),
             ("Coolant (5L)", "Engine coolant antifreeze", 1500.00m, 22, 15, 1),
             ("Brake Fluid DOT 4", "High-performance brake fluid", 450.00m, 40, 25, 3),
@@ -314,10 +316,13 @@ public static class Seeder
             (1, 0, -12, new[] { (0, 1), (18, 1) }, true),
             (4, 1, -8, new[] { (9, 2), (11, 1) }, true),
             (2, 2, -5, new[] { (4, 1), (17, 1) }, true),
-            (5, 0, -3, new[] { (0, 1), (8, 1) }, false),
-            (0, 1, -2, new[] { (15, 4), (16, 2) }, false),
-            (3, 2, -1, new[] { (2, 1), (3, 1) }, false),
-            (1, 0, 0, new[] { (13, 1), (14, 1) }, false)
+            // Unpaid credit sales (>1 month old) — for overdue-credits report & email reminders
+            (5, 0, -45, new[] { (0, 4), (18, 2) }, false),
+            (0, 1, -52, new[] { (15, 4), (16, 2) }, false),
+            (3, 2, -38, new[] { (2, 1), (3, 1) }, false),
+            (1, 0, -42, new[] { (13, 1), (14, 1) }, false),
+            // Recent unpaid (not yet overdue)
+            (2, 1, -10, new[] { (7, 1) }, false),
         };
 
         foreach (var (custIdx, staffIdx, daysAgo, items, isPaid) in salesInvoiceData)
@@ -358,6 +363,22 @@ public static class Seeder
                     Quantity = qty,
                     UnitPrice = (await context.Parts.FindAsync(partIds[partIdx]))?.Price ?? 0
                 });
+            }
+        }
+
+        await context.SaveChangesAsync();
+
+        // Sync credit balances from unpaid invoice totals (for overdue-credits reporting)
+        foreach (var customerId in customerIds)
+        {
+            var unpaidTotal = await context.SalesInvoices
+                .Where(si => si.CustomerId == customerId && !si.IsPaid)
+                .SumAsync(si => si.TotalAmount);
+            if (unpaidTotal > 0)
+            {
+                var customer = await context.Customers.FindAsync(customerId);
+                if (customer != null)
+                    customer.CreditBalance = unpaidTotal;
             }
         }
 

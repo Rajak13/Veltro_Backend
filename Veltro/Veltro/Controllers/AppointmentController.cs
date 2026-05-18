@@ -8,7 +8,7 @@ namespace Veltro.Controllers;
 /// This stub exists to satisfy the project structure requirement.
 /// </summary>
 [ApiController]
-[Route("api/appointments")]
+[Route("api/admin/appointments")]
 [Authorize]
 public class AppointmentController : ControllerBase
 {

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Veltro.Data;
 using Veltro.DTOs.Request.Customer;
 using Veltro.DTOs.Response.Customer;
+using Veltro.DTOs.Response.Invoice;
 using Veltro.Helpers;
 using Veltro.Models;
 using Veltro.Repositories.Interfaces;
@@ -127,7 +128,16 @@ public class CustomerService : ICustomerService
                     SaleDate = si.SaleDate,
                     TotalAmount = si.TotalAmount,
                     DiscountApplied = si.DiscountApplied,
-                    IsPaid = si.IsPaid
+                    IsPaid = si.IsPaid,
+                    StaffName = si.Staff?.User?.FullName ?? "",
+                    Items = si.Items.Select(item => new InvoiceItemDto
+                    {
+                        ItemId = item.ItemId,
+                        PartId = item.PartId,
+                        PartName = item.Part?.Name ?? "",
+                        Quantity = item.Quantity,
+                        UnitPrice = item.UnitPrice
+                    }).ToList()
                 }).ToList(),
                 Appointments = customer.Appointments.Select(a => new AppointmentHistoryItemDto
                 {
@@ -187,7 +197,10 @@ public class CustomerService : ICustomerService
                 "id"      => q.Where(c => c.CustomerId.ToString() == query),
                 "vehicle" => q.Where(c => c.Vehicles.Any(v =>
                                 v.RegistrationNumber != null && v.RegistrationNumber.Contains(query))),
-                _         => q.Where(c => c.User.FullName.ToLower().Contains(query.ToLower()))
+                // "name" or empty string (list all) — only filter if query is non-empty
+                _         => string.IsNullOrWhiteSpace(query)
+                                ? q
+                                : q.Where(c => c.User.FullName.ToLower().Contains(query.ToLower()))
             };
 
             var projected = q.Select(c => new CustomerResponseDto
@@ -205,7 +218,9 @@ public class CustomerService : ICustomerService
                     Make = v.Make,
                     Model = v.Model,
                     Year = v.Year,
-                    RegistrationNumber = v.RegistrationNumber
+                    RegistrationNumber = v.RegistrationNumber,
+                    Mileage = v.Mileage,
+                    ImageUrl = v.ImageUrl
                 }).ToList()
             });
 
@@ -226,6 +241,19 @@ public class CustomerService : ICustomerService
             var customer = await _customerRepo.GetByUserIdAsync(userId)
                 ?? throw new KeyNotFoundException("Customer not found.");
 
+            // Reject duplicate registration numbers across all vehicles in the system
+            if (!string.IsNullOrWhiteSpace(dto.RegistrationNumber))
+            {
+                var duplicate = await _context.Vehicles
+                    .AsNoTracking()
+                    .AnyAsync(v => v.RegistrationNumber != null &&
+                                   v.RegistrationNumber.ToLower() == dto.RegistrationNumber.ToLower());
+
+                if (duplicate)
+                    throw new InvalidOperationException(
+                        $"A vehicle with registration number '{dto.RegistrationNumber}' is already registered.");
+            }
+
             var vehicle = new Vehicle
             {
                 CustomerId = customer.CustomerId,
@@ -234,12 +262,13 @@ public class CustomerService : ICustomerService
                 Year = dto.Year,
                 VIN = dto.VIN,
                 RegistrationNumber = dto.RegistrationNumber,
-                Mileage = dto.Mileage
+                Mileage = dto.Mileage,
+                ImageUrl = dto.ImageUrl
             };
             await _customerRepo.AddVehicleAsync(vehicle);
             await _customerRepo.SaveChangesAsync();
         }
-        catch (Exception ex) when (ex is not KeyNotFoundException)
+        catch (Exception ex) when (ex is not KeyNotFoundException && ex is not InvalidOperationException)
         {
             _logger.LogError(ex, "Failed to add vehicle for userId {Id}", userId);
             throw;
@@ -254,19 +283,71 @@ public class CustomerService : ICustomerService
             var vehicle = await _customerRepo.GetVehicleByIdAsync(vehicleId)
                 ?? throw new KeyNotFoundException("Vehicle not found.");
 
+            // Reject duplicate registration numbers (excluding this vehicle itself)
+            if (!string.IsNullOrWhiteSpace(dto.RegistrationNumber))
+            {
+                var duplicate = await _context.Vehicles
+                    .AsNoTracking()
+                    .AnyAsync(v => v.VehicleId != vehicleId &&
+                                   v.RegistrationNumber != null &&
+                                   v.RegistrationNumber.ToLower() == dto.RegistrationNumber.ToLower());
+
+                if (duplicate)
+                    throw new InvalidOperationException(
+                        $"A vehicle with registration number '{dto.RegistrationNumber}' is already registered.");
+            }
+
             vehicle.Make = dto.Make;
             vehicle.Model = dto.Model;
             vehicle.Year = dto.Year;
             vehicle.VIN = dto.VIN;
             vehicle.RegistrationNumber = dto.RegistrationNumber;
             vehicle.Mileage = dto.Mileage;
+            vehicle.ImageUrl = dto.ImageUrl;
 
             _context.Vehicles.Update(vehicle);
             await _context.SaveChangesAsync();
         }
-        catch (Exception ex) when (ex is not KeyNotFoundException)
+        catch (Exception ex) when (ex is not KeyNotFoundException && ex is not InvalidOperationException)
         {
             _logger.LogError(ex, "Failed to update vehicle {Id}", vehicleId);
+            throw;
+        }
+    }
+
+    /// <summary>Deletes an existing vehicle.</summary>
+    public async Task DeleteVehicleAsync(Guid vehicleId)
+    {
+        try
+        {
+            var vehicle = await _customerRepo.GetVehicleByIdAsync(vehicleId)
+                ?? throw new KeyNotFoundException("Vehicle not found.");
+
+            _context.Vehicles.Remove(vehicle);
+            await _context.SaveChangesAsync();
+        }
+        catch (Exception ex) when (ex is not KeyNotFoundException)
+        {
+            _logger.LogError(ex, "Failed to delete vehicle {Id}", vehicleId);
+            throw;
+        }
+    }
+
+    /// <summary>Deletes a vehicle from a customer's profile, verifying ownership.</summary>
+    public async Task DeleteVehicleAsync(Guid vehicleId, Guid customerId)
+    {
+        try
+        {
+            var vehicle = await _context.Vehicles
+                .FirstOrDefaultAsync(v => v.VehicleId == vehicleId && v.CustomerId == customerId)
+                ?? throw new KeyNotFoundException("Vehicle not found or does not belong to this customer.");
+
+            _context.Vehicles.Remove(vehicle);
+            await _context.SaveChangesAsync();
+        }
+        catch (Exception ex) when (ex is not KeyNotFoundException)
+        {
+            _logger.LogError(ex, "Failed to delete vehicle {Id}", vehicleId);
             throw;
         }
     }
@@ -286,7 +367,9 @@ public class CustomerService : ICustomerService
             Make = v.Make,
             Model = v.Model,
             Year = v.Year,
-            RegistrationNumber = v.RegistrationNumber
+            RegistrationNumber = v.RegistrationNumber,
+            Mileage = v.Mileage,
+            ImageUrl = v.ImageUrl
         }).ToList()
     };
 }

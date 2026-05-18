@@ -15,4 +15,5 @@ public interface ICustomerService
     Task<PagedResult<CustomerResponseDto>> SearchCustomersAsync(string query, string type, int page, int pageSize);
     Task AddVehicleAsync(Guid userId, CreateVehicleDto dto);
     Task UpdateVehicleAsync(Guid vehicleId, CreateVehicleDto dto);
+    Task DeleteVehicleAsync(Guid vehicleId, Guid customerId);
 }

@@ -126,6 +126,9 @@ namespace Veltro.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<string>("ImageUrl")
+                        .HasColumnType("text");
+
                     b.Property<int>("LowStockThreshold")
                         .HasColumnType("integer");
 
@@ -389,6 +392,9 @@ namespace Veltro.Migrations
 
                     b.Property<Guid>("CustomerId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ImageUrl")
+                        .HasColumnType("text");
 
                     b.Property<DateTime?>("LastServiceDate")
                         .HasColumnType("timestamp with time zone");

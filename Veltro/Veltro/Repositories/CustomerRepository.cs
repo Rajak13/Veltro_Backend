@@ -22,6 +22,7 @@ public class CustomerRepository : BaseRepository<Customer>, ICustomerRepository
         await _context.Customers
             .Include(c => c.User)
             .Include(c => c.Vehicles)
+            .Include(c => c.SalesInvoices).ThenInclude(si => si.Staff).ThenInclude(s => s.User)
             .Include(c => c.SalesInvoices).ThenInclude(si => si.Items).ThenInclude(i => i.Part)
             .Include(c => c.Appointments)
             .FirstOrDefaultAsync(c => c.CustomerId == customerId);

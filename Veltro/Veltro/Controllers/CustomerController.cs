@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Veltro.Data;
 using Veltro.DTOs.Request.Appointment;
 using Veltro.DTOs.Request.Customer;
+using Veltro.DTOs.Response.Customer;
+using Veltro.DTOs.Response.Invoice;
 using Veltro.Helpers;
 using Veltro.Models;
 using Veltro.Services.Interfaces;
@@ -22,7 +24,8 @@ public class CustomerController : ControllerBase
     private readonly AppDbContext _context;
 
     public CustomerController(ICustomerService customerService,
-        IAppointmentService appointmentService, AppDbContext context)
+        IAppointmentService appointmentService,
+        AppDbContext context)
     {
         _customerService = customerService;
         _appointmentService = appointmentService;
@@ -60,8 +63,19 @@ public class CustomerController : ControllerBase
     [HttpPost("vehicles")]
     public async Task<IActionResult> AddVehicle([FromBody] CreateVehicleDto dto)
     {
-        await _customerService.AddVehicleAsync(CurrentUserId, dto);
-        return StatusCode(201, ApiResponse<object>.Ok(new { }, "Vehicle added."));
+        try
+        {
+            await _customerService.AddVehicleAsync(CurrentUserId, dto);
+            return StatusCode(201, ApiResponse<object>.Ok(new { }, "Vehicle added."));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ApiResponse<object>.Fail(ex.Message));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse<object>.Fail(ex.Message));
+        }
     }
 
     /// <summary>Updates an existing vehicle on the customer's profile.</summary>
@@ -77,9 +91,42 @@ public class CustomerController : ControllerBase
         {
             return NotFound(ApiResponse<object>.Fail(ex.Message));
         }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ApiResponse<object>.Fail(ex.Message));
+        }
+    }
+
+    /// <summary>Deletes a vehicle from the customer's profile.</summary>
+    [HttpDelete("vehicles/{id:guid}")]
+    public async Task<IActionResult> DeleteVehicle(Guid id)
+    {
+        try
+        {
+            var customer = await _customerService.GetCustomerByUserIdAsync(CurrentUserId);
+            if (customer == null) return NotFound(ApiResponse<object>.Fail("Customer not found."));
+
+            await _customerService.DeleteVehicleAsync(id, customer.CustomerId);
+            return Ok(ApiResponse<object>.Ok(new { }, "Vehicle deleted."));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse<object>.Fail(ex.Message));
+        }
     }
 
     // ─── Appointments ─────────────────────────────────────────────────────────
+
+    /// <summary>Returns booked hour slots (0-23) for a given date. Public within auth scope.</summary>
+    [HttpGet("/api/appointments/slots")]
+    public async Task<IActionResult> GetBookedSlots([FromQuery] string date)
+    {
+        if (!DateOnly.TryParse(date, out var parsedDate))
+            return BadRequest(ApiResponse<object>.Fail("Invalid date format. Use YYYY-MM-DD."));
+
+        var bookedHours = await _appointmentService.GetBookedSlotsAsync(parsedDate);
+        return Ok(ApiResponse<object>.Ok(bookedHours));
+    }
 
     /// <summary>Books a new service appointment.</summary>
     [HttpPost("/api/appointments")]
@@ -88,8 +135,15 @@ public class CustomerController : ControllerBase
         var customer = await _customerService.GetCustomerByUserIdAsync(CurrentUserId);
         if (customer == null) return NotFound(ApiResponse<object>.Fail("Customer not found."));
 
-        var appointment = await _appointmentService.CreateAppointmentAsync(customer.CustomerId, dto);
-        return StatusCode(201, ApiResponse<object>.Ok(new { appointment.AppointmentId }, "Appointment booked."));
+        try
+        {
+            var appointment = await _appointmentService.CreateAppointmentAsync(customer.CustomerId, dto);
+            return StatusCode(201, ApiResponse<object>.Ok(new { appointment.AppointmentId }, "Appointment booked."));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ApiResponse<object>.Fail(ex.Message));
+        }
     }
 
     /// <summary>Returns all appointments for the authenticated customer.</summary>
@@ -225,7 +279,195 @@ public class CustomerController : ControllerBase
         return Ok(ApiResponse<object>.Ok(reviews));
     }
 
+    // ─── AI Vehicle Health ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Returns an AI-computed health report for the specified vehicle.
+    /// Scores are derived from mileage, last service date, and parts purchased.
+    /// Standard service intervals used:
+    ///   Brake Pads  — every 40,000 km
+    ///   Engine Oil  — every 5,000 km
+    ///   Air Filter  — every 20,000 km
+    ///   Battery     — every 3 years (1,095 days)
+    /// </summary>
+    [HttpGet("vehicles/{vehicleId:guid}/health")]
+    public async Task<IActionResult> GetVehicleHealth(Guid vehicleId)
+    {
+        var customer = await _customerService.GetCustomerByUserIdAsync(CurrentUserId);
+        if (customer == null)
+            return NotFound(ApiResponse<object>.Fail("Customer not found."));
+
+        // Verify the vehicle belongs to this customer
+        var vehicle = await _context.Vehicles
+            .AsNoTracking()
+            .FirstOrDefaultAsync(v => v.VehicleId == vehicleId && v.CustomerId == customer.CustomerId);
+
+        if (vehicle == null)
+            return NotFound(ApiResponse<object>.Fail("Vehicle not found."));
+
+        var mileage = vehicle.Mileage;
+
+        // Find the most recent completed appointment for this vehicle
+        var lastService = await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.VehicleId == vehicleId && a.Status == AppointmentStatus.Completed)
+            .OrderByDescending(a => a.ScheduledDate)
+            .Select(a => (DateTime?)a.ScheduledDate)
+            .FirstOrDefaultAsync();
+
+        var daysSinceService = lastService.HasValue
+            ? (int)(DateTime.UtcNow - lastService.Value).TotalDays
+            : 999;
+
+        // Find the most recent purchase of each part type by keyword matching on part name
+        var partPurchases = await _context.SalesInvoiceItems
+            .AsNoTracking()
+            .Include(i => i.SalesInvoice)
+            .Include(i => i.Part)
+            .Where(i => i.SalesInvoice.CustomerId == customer.CustomerId)
+            .OrderByDescending(i => i.SalesInvoice.SaleDate)
+            .Select(i => new { i.Part.Name, i.SalesInvoice.SaleDate })
+            .ToListAsync();
+
+        // Helper: find km since a part was last replaced
+        // We use mileage modulo interval as a proxy when no purchase history exists
+        int KmSinceLastReplacement(string[] keywords, int interval)
+        {
+            var lastPurchase = partPurchases
+                .FirstOrDefault(p => keywords.Any(k => p.Name.Contains(k, StringComparison.OrdinalIgnoreCase)));
+
+            if (lastPurchase != null)
+            {
+                // Estimate km driven since purchase: assume average 1,000 km/month
+                var monthsSince = (DateTime.UtcNow - lastPurchase.SaleDate).TotalDays / 30.0;
+                return (int)(monthsSince * 1000);
+            }
+
+            // No purchase history — use mileage modulo interval
+            return mileage > 0 ? mileage % interval : interval / 2;
+        }
+
+        // ── Component calculations ────────────────────────────────────────────
+        const int BRAKE_INTERVAL  = 40_000;
+        const int OIL_INTERVAL    = 5_000;
+        const int FILTER_INTERVAL = 20_000;
+        const int BATTERY_DAYS    = 1_095; // 3 years
+
+        var brakeKmUsed   = KmSinceLastReplacement(new[] { "brake", "pad" },   BRAKE_INTERVAL);
+        var oilKmUsed     = KmSinceLastReplacement(new[] { "oil", "engine oil" }, OIL_INTERVAL);
+        var filterKmUsed  = KmSinceLastReplacement(new[] { "air filter", "filter" }, FILTER_INTERVAL);
+
+        int Pct(int used, int interval) => Math.Max(0, Math.Min(100, (int)((1.0 - (double)used / interval) * 100)));
+
+        var brakePct  = Pct(brakeKmUsed,  BRAKE_INTERVAL);
+        var oilPct    = Pct(oilKmUsed,    OIL_INTERVAL);
+        var filterPct = Pct(filterKmUsed, FILTER_INTERVAL);
+        var batteryPct = Math.Max(0, Math.Min(100, (int)((1.0 - (double)Math.Min(daysSinceService, BATTERY_DAYS) / BATTERY_DAYS) * 100)));
+
+        string Urgency(int pct) => pct < 20 ? "critical" : pct < 40 ? "warning" : "good";
+
+        string ComponentNote(string name, int pct, int kmRemaining) =>
+            pct < 20 ? $"Replace in ~{kmRemaining:N0} km" :
+            pct < 40 ? $"Service soon — ~{kmRemaining:N0} km remaining" :
+                       $"Good — ~{kmRemaining:N0} km remaining";
+
+        string BatteryNote(int pct) =>
+            pct < 20 ? $"Check soon — {pct}% capacity" :
+            pct < 50 ? $"Fair — {pct}% capacity" :
+                       $"Healthy — {pct}% capacity";
+
+        // Weighted overall score: brakes 30%, oil 30%, filter 20%, battery 20%
+        var overall = (int)(brakePct * 0.30 + oilPct * 0.30 + filterPct * 0.20 + batteryPct * 0.20);
+
+        var report = new VehicleHealthDto
+        {
+            VehicleId   = vehicle.VehicleId,
+            VehicleName = $"{vehicle.Year} {vehicle.Make} {vehicle.Model}",
+            Mileage     = mileage,
+            OverallScore = overall,
+            BrakePads = new ComponentHealthDto
+            {
+                Name          = "Brake Pads",
+                HealthPercent = brakePct,
+                KmRemaining   = BRAKE_INTERVAL - brakeKmUsed,
+                StatusNote    = ComponentNote("Brake Pads", brakePct, BRAKE_INTERVAL - brakeKmUsed),
+                Urgency       = Urgency(brakePct)
+            },
+            EngineOil = new ComponentHealthDto
+            {
+                Name          = "Engine Oil",
+                HealthPercent = oilPct,
+                KmRemaining   = OIL_INTERVAL - oilKmUsed,
+                StatusNote    = ComponentNote("Engine Oil", oilPct, OIL_INTERVAL - oilKmUsed),
+                Urgency       = Urgency(oilPct)
+            },
+            AirFilter = new ComponentHealthDto
+            {
+                Name          = "Air Filter",
+                HealthPercent = filterPct,
+                KmRemaining   = FILTER_INTERVAL - filterKmUsed,
+                StatusNote    = ComponentNote("Air Filter", filterPct, FILTER_INTERVAL - filterKmUsed),
+                Urgency       = Urgency(filterPct)
+            },
+            Battery = new ComponentHealthDto
+            {
+                Name          = "Battery",
+                HealthPercent = batteryPct,
+                KmRemaining   = null, // battery is time-based, not km-based
+                StatusNote    = BatteryNote(batteryPct),
+                Urgency       = Urgency(batteryPct)
+            }
+        };
+
+        return Ok(ApiResponse<object>.Ok(report));
+    }
+
     // ─── History ──────────────────────────────────────────────────────────────
+
+    /// <summary>Returns a single sales invoice belonging to the authenticated customer (with line items).</summary>
+    [HttpGet("invoices/{id:guid}")]
+    public async Task<IActionResult> GetMyInvoice(Guid id)
+    {
+        var customer = await _context.Customers
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.UserId == CurrentUserId);
+        if (customer == null) return NotFound(ApiResponse<object>.Fail("Customer not found."));
+
+        var invoice = await _context.SalesInvoices
+            .AsNoTracking()
+            .Include(i => i.Customer).ThenInclude(c => c.User)
+            .Include(i => i.Staff).ThenInclude(s => s.User)
+            .Include(i => i.Items).ThenInclude(item => item.Part)
+            .FirstOrDefaultAsync(i => i.InvoiceId == id && i.CustomerId == customer.CustomerId);
+
+        if (invoice == null)
+            return NotFound(ApiResponse<object>.Fail("Invoice not found."));
+
+        var dto = new SalesInvoiceResponseDto
+        {
+            InvoiceId = invoice.InvoiceId,
+            CustomerId = invoice.CustomerId,
+            CustomerName = invoice.Customer?.User?.FullName ?? "",
+            CustomerEmail = invoice.Customer?.User?.Email ?? "",
+            StaffId = invoice.StaffId,
+            StaffName = invoice.Staff?.User?.FullName ?? "",
+            TotalAmount = invoice.TotalAmount,
+            DiscountApplied = invoice.DiscountApplied,
+            IsPaid = invoice.IsPaid,
+            PaidAt = invoice.PaidAt,
+            SaleDate = invoice.SaleDate,
+            Items = invoice.Items.Select(item => new InvoiceItemDto
+            {
+                ItemId = item.ItemId,
+                PartId = item.PartId,
+                PartName = item.Part?.Name ?? "",
+                Quantity = item.Quantity,
+                UnitPrice = item.UnitPrice
+            }).ToList()
+        };
+
+        return Ok(ApiResponse<object>.Ok(dto));
+    }
 
     /// <summary>Returns the authenticated customer's purchase history.</summary>
     [HttpGet("history/purchases")]

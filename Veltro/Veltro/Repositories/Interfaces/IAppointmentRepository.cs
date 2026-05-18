@@ -6,5 +6,6 @@ namespace Veltro.Repositories.Interfaces;
 public interface IAppointmentRepository : IRepository<Appointment>
 {
     Task<IEnumerable<Appointment>> GetByCustomerIdAsync(Guid customerId);
+    Task<IEnumerable<Appointment>> GetByDateAsync(DateOnly date);
     IQueryable<Appointment> GetQueryable();
 }

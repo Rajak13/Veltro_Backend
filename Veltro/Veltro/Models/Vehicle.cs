@@ -28,6 +28,9 @@ public class Vehicle
 
     public DateTime? LastServiceDate { get; set; }
 
+    /// <summary>Optional Base64-encoded image of the vehicle (stored as data URL).</summary>
+    public string? ImageUrl { get; set; }
+
     // Navigation
     public Customer Customer { get; set; } = null!;
     public ICollection<Appointment> Appointments { get; set; } = new List<Appointment>();
