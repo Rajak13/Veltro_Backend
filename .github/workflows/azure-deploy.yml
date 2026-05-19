@@ -1,0 +1,36 @@
+name: Deploy Veltro Backend to Azure App Service
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:   # allows manual trigger from GitHub Actions tab
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore Veltro/Veltro/Veltro.csproj
+
+      - name: Build
+        run: dotnet build Veltro/Veltro/Veltro.csproj --configuration Release --no-restore
+
+      - name: Publish
+        run: dotnet publish Veltro/Veltro/Veltro.csproj --configuration Release --no-build --output ./publish
+
+      - name: Deploy to Azure App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: 'veltro-api'          # must match your Azure App Service name exactly
+          publish-profile: ${{ secrets.AZURE_PUBLISH_PROFILE }}
+          package: ./publish
