@@ -21,6 +21,9 @@ public class PartRequest
 
     public PartRequestStatus Status { get; set; } = PartRequestStatus.Pending;
 
+    /// <summary>Optional note from staff explaining the status update (e.g. ETA, reason unavailable).</summary>
+    public string? StaffNote { get; set; }
+
     // Navigation
     public Customer Customer { get; set; } = null!;
 }

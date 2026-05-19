@@ -10,6 +10,12 @@ public class CreateSalesInvoiceDto
 
     [Required, MinLength(1)]
     public List<SalesInvoiceItemDto> Items { get; set; } = new();
+
+    /// <summary>True = Paid immediately; False = Credit (unpaid).</summary>
+    public bool IsPaid { get; set; } = false;
+
+    /// <summary>Optional override for the sale date. Defaults to now if not provided.</summary>
+    public DateTime? SaleDate { get; set; }
 }
 
 /// <summary>Single line item within a sales invoice.</summary>

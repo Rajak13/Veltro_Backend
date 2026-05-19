@@ -6,7 +6,8 @@ public class FinancialReportDto
     public string Period { get; set; } = string.Empty;
     public decimal TotalSales { get; set; }
     public decimal TotalPurchases { get; set; }
-    public decimal NetProfit => TotalSales - TotalPurchases;
+    public decimal NetProfit { get; set; }
+    public List<MonthlySalesDto> MonthlySales { get; set; } = new();
     public List<TopSellingPartDto> TopSellingParts { get; set; } = new();
 }
 

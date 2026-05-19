@@ -21,4 +21,7 @@ public class CreatePartDto
 
     [Required]
     public Guid VendorId { get; set; }
+
+    /// <summary>Optional Base64-encoded image of the part (stored as data URL).</summary>
+    public string? ImageUrl { get; set; }
 }

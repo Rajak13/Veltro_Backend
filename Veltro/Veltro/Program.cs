@@ -100,6 +100,7 @@ builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IAppointmentService, AppointmentService>();
 builder.Services.AddScoped<ILoyaltyService, LoyaltyService>();
+builder.Services.AddSingleton<IOtpService, OtpService>();
 builder.Services.AddScoped<JwtHelper>();
 
 // ─── Background Services ──────────────────────────────────────────────────────
@@ -111,6 +112,7 @@ builder.Services.AddControllers()
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
         options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
+        options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
     });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
@@ -149,7 +151,7 @@ builder.Services.AddSwaggerGen(c =>
     if (File.Exists(xmlPath)) c.IncludeXmlComments(xmlPath);
 });
 
-// ─── CORS (allow frontend dev server) ────────────────────────────────────────
+// ─── CORS (allow frontend dev server + Vercel) ───────────────────────────────
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
@@ -160,7 +162,10 @@ builder.Services.AddCors(options =>
             // Allow any localhost port 3000-3009 for local dev
             if (uri.Host == "localhost" && uri.Port >= 3000 && uri.Port <= 3009)
                 return true;
-            // Allow production URL via environment variable
+            // Allow Vercel preview and production deployments
+            if (uri.Host.EndsWith(".vercel.app"))
+                return true;
+            // Allow custom production URL via environment variable
             var prodUrl = builder.Configuration["AllowedOrigin"];
             if (!string.IsNullOrEmpty(prodUrl) && origin.StartsWith(prodUrl))
                 return true;

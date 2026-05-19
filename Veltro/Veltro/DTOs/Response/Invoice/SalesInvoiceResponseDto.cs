@@ -11,6 +11,7 @@ public class SalesInvoiceResponseDto
     public string StaffName { get; set; } = string.Empty;
     public decimal TotalAmount { get; set; }
     public decimal DiscountApplied { get; set; }
+    public decimal AmountPaid { get; set; }
     public bool IsPaid { get; set; }
     public DateTime? PaidAt { get; set; }
     public DateTime SaleDate { get; set; }
