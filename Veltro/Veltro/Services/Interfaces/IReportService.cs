@@ -9,4 +9,6 @@ public interface IReportService
     Task<IEnumerable<CustomerReportDto>> GetTopSpendersAsync(int top = 10);
     Task<IEnumerable<CustomerReportDto>> GetRegularCustomersAsync(int minPurchases = 3);
     Task<IEnumerable<CustomerReportDto>> GetOverdueCreditsAsync();
+    Task<int> GetTotalCustomersAsync();
+    Task<int> GetNewCustomersThisMonthAsync();
 }

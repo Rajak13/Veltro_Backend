@@ -26,6 +26,10 @@ public class SalesInvoice
 
     public DateTime? PaidAt { get; set; }
 
+    /// <summary>Running total of payments received. Invoice is fully paid when AmountPaid >= TotalAmount.</summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal AmountPaid { get; set; } = 0;
+
     public DateTime SaleDate { get; set; } = DateTime.UtcNow;
 
     // Navigation

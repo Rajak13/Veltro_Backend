@@ -117,15 +117,20 @@ public class CustomerController : ControllerBase
 
     // ─── Appointments ─────────────────────────────────────────────────────────
 
-    /// <summary>Returns booked hour slots (0-23) for a given date. Public within auth scope.</summary>
+    /// <summary>Returns slot booking counts for a given date. Returns { hour: count } map.
+    /// Slots at capacity (5) are considered fully booked. Sundays return empty (closed).</summary>
     [HttpGet("/api/appointments/slots")]
     public async Task<IActionResult> GetBookedSlots([FromQuery] string date)
     {
         if (!DateOnly.TryParse(date, out var parsedDate))
             return BadRequest(ApiResponse<object>.Fail("Invalid date format. Use YYYY-MM-DD."));
 
-        var bookedHours = await _appointmentService.GetBookedSlotsAsync(parsedDate);
-        return Ok(ApiResponse<object>.Ok(bookedHours));
+        // Sundays are closed — return a special response the frontend can detect
+        if (parsedDate.DayOfWeek == DayOfWeek.Sunday)
+            return Ok(ApiResponse<object>.Ok(new { isSunday = true, slotCounts = new Dictionary<int, int>() }));
+
+        var slotCounts = await _appointmentService.GetSlotCountsAsync(parsedDate);
+        return Ok(ApiResponse<object>.Ok(new { isSunday = false, slotCounts }));
     }
 
     /// <summary>Books a new service appointment.</summary>

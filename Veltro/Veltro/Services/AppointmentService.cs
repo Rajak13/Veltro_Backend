@@ -9,8 +9,9 @@ namespace Veltro.Services;
 public class AppointmentService : IAppointmentService
 {
     // Allowed booking hours: 08:00 – 17:00 (last slot starts at 17, ends at 18)
-    private const int SlotStart = 8;
-    private const int SlotEnd   = 17; // inclusive last start hour
+    private const int SlotStart       = 8;
+    private const int SlotEnd         = 17; // inclusive last start hour
+    private const int MaxSlotCapacity = 5;  // max appointments per hour slot
 
     private readonly IAppointmentRepository _appointmentRepo;
     private readonly ICustomerRepository _customerRepo;
@@ -24,7 +25,7 @@ public class AppointmentService : IAppointmentService
         _logger          = logger;
     }
 
-    /// <summary>Books a new appointment, enforcing 24-hour advance notice and no double-booking.</summary>
+    /// <summary>Books a new appointment, enforcing 24-hour advance notice, no Sundays, and max 5 per slot.</summary>
     public async Task<Appointment> CreateAppointmentAsync(Guid customerId, CreateAppointmentDto dto)
     {
         try
@@ -37,7 +38,6 @@ public class AppointmentService : IAppointmentService
                 : dto.ScheduledDate.ToUniversalTime();
 
             // The intended hour is the hour as submitted by the client (local time)
-            // We read it from the original DTO value before UTC conversion
             var intendedHour = dto.ScheduledDate.Hour;
 
             // Rule 1: must be booked at least 24 hours in advance
@@ -45,17 +45,20 @@ public class AppointmentService : IAppointmentService
                 throw new InvalidOperationException(
                     "Appointments must be booked at least 24 hours in advance.");
 
-            // Rule 2: slot must be within operating hours (08:00–18:00 local time)
+            // Rule 2: no bookings on Sundays (DayOfWeek.Sunday == 0)
+            if (dto.ScheduledDate.DayOfWeek == DayOfWeek.Sunday)
+                throw new InvalidOperationException(
+                    "The garage is closed on Sundays. Please choose a different day.");
+
+            // Rule 3: slot must be within operating hours (08:00–18:00 local time)
             if (intendedHour < SlotStart || intendedHour > SlotEnd)
                 throw new InvalidOperationException(
                     $"Appointments can only be booked between {SlotStart}:00 and {SlotEnd + 1}:00.");
 
-            // Rule 3: no double-booking — check by the UTC date of the scheduled slot
+            // Rule 4: max 5 appointments per slot
             var date = DateOnly.FromDateTime(scheduledUtc);
             var existing = await _appointmentRepo.GetByDateAsync(date);
-
-            // Compare using the UTC hour stored in the DB (consistent with how we store)
-            var slotTaken = existing.Any(a =>
+            var slotCount = existing.Count(a =>
             {
                 var existingUtc = a.ScheduledDate.Kind == DateTimeKind.Utc
                     ? a.ScheduledDate
@@ -63,9 +66,9 @@ public class AppointmentService : IAppointmentService
                 return existingUtc.Hour == scheduledUtc.Hour;
             });
 
-            if (slotTaken)
+            if (slotCount >= MaxSlotCapacity)
                 throw new InvalidOperationException(
-                    $"The {intendedHour:D2}:00 slot on {date:MMM d} is already booked. Please choose a different time.");
+                    $"The {intendedHour:D2}:00 slot on {date:MMM d} is fully booked (max {MaxSlotCapacity}). Please choose a different time.");
 
             var appointment = new Appointment
             {
@@ -126,7 +129,7 @@ public class AppointmentService : IAppointmentService
         }
     }
 
-    /// <summary>Returns the list of booked hour slots (0-23) for a given UTC date.</summary>
+    /// <summary>Returns a dictionary of hour → booking count for a given UTC date.</summary>
     public async Task<IEnumerable<int>> GetBookedSlotsAsync(DateOnly date)
     {
         var appointments = await _appointmentRepo.GetByDateAsync(date);
@@ -140,5 +143,20 @@ public class AppointmentService : IAppointmentService
                 return utc.Hour;
             })
             .Distinct();
+    }
+
+    /// <summary>Returns a dictionary of { hour: bookingCount } for a given UTC date.</summary>
+    public async Task<Dictionary<int, int>> GetSlotCountsAsync(DateOnly date)
+    {
+        var appointments = await _appointmentRepo.GetByDateAsync(date);
+        return appointments
+            .GroupBy(a =>
+            {
+                var utc = a.ScheduledDate.Kind == DateTimeKind.Utc
+                    ? a.ScheduledDate
+                    : DateTime.SpecifyKind(a.ScheduledDate, DateTimeKind.Utc);
+                return utc.Hour;
+            })
+            .ToDictionary(g => g.Key, g => g.Count());
     }
 }

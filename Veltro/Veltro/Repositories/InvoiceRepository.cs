@@ -56,6 +56,7 @@ public class InvoiceRepository : IInvoiceRepository
 
     public IQueryable<PurchaseInvoice> GetPurchaseQueryable() =>
         _context.PurchaseInvoices.AsNoTracking()
+            .Include(i => i.Vendor)
             .Include(i => i.Items).ThenInclude(item => item.Part);
 
     public async Task<bool> SaveChangesAsync() =>

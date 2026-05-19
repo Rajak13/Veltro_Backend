@@ -100,13 +100,31 @@ public class ReportService : IReportService
         }
     }
 
-    /// <summary>Returns the top N customers by total amount spent.</summary>
+    /// <summary>Returns the total number of registered customers.</summary>
+    public async Task<int> GetTotalCustomersAsync()
+    {
+        return await _context.Customers.AsNoTracking().CountAsync();
+    }
+
+    /// <summary>Returns the number of customers registered this calendar month.</summary>
+    public async Task<int> GetNewCustomersThisMonthAsync()
+    {
+        var now = DateTime.UtcNow;
+        var monthStart = DateTime.SpecifyKind(new DateTime(now.Year, now.Month, 1), DateTimeKind.Utc);
+        return await _context.Users
+            .AsNoTracking()
+            .Where(u => u.Role == Models.UserRole.Customer && u.CreatedAt >= monthStart)
+            .CountAsync();
+    }
+
+    /// <summary>Returns the top N customers by total amount spent (only customers with at least one purchase).</summary>
     public async Task<IEnumerable<CustomerReportDto>> GetTopSpendersAsync(int top = 10)
     {
         try
         {
             return await _context.Customers
                 .AsNoTracking()
+                .Where(c => c.SalesInvoices.Any()) // only customers with purchases
                 .Select(c => new CustomerReportDto
                 {
                     CustomerId = c.CustomerId,
