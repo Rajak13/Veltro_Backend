@@ -220,12 +220,26 @@ public class CustomerController : ControllerBase
 
     // ─── Reviews ──────────────────────────────────────────────────────────────
 
-    /// <summary>Submits a service review with a 1–5 star rating.</summary>
+    /// <summary>Submits a service review with a 1–5 star rating. Limited to one review per calendar month per customer.</summary>
     [HttpPost("/api/reviews")]
     public async Task<IActionResult> SubmitReview([FromBody] ReviewDto dto)
     {
         var customer = await _customerService.GetCustomerByUserIdAsync(CurrentUserId);
         if (customer == null) return NotFound(ApiResponse<object>.Fail("Customer not found."));
+
+        // Enforce one review per calendar month
+        var now = DateTime.UtcNow;
+        var startOfMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var startOfNextMonth = startOfMonth.AddMonths(1);
+
+        var alreadyReviewedThisMonth = await _context.Reviews
+            .AnyAsync(r => r.CustomerId == customer.CustomerId
+                        && r.CreatedAt >= startOfMonth
+                        && r.CreatedAt < startOfNextMonth);
+
+        if (alreadyReviewedThisMonth)
+            return BadRequest(ApiResponse<object>.Fail(
+                "You have already submitted a review this month. You can submit another one next month."));
 
         var review = new Review
         {
