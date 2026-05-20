@@ -8,4 +8,5 @@ public interface IAuthService
 {
     Task<AuthResponseDto> LoginAsync(LoginRequestDto dto);
     Task<AuthResponseDto> RegisterAsync(RegisterRequestDto dto);
+    Task ChangePasswordAsync(Guid userId, ChangePasswordDto dto);
 }

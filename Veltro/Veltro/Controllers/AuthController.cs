@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Veltro.DTOs.Request.Auth;
@@ -9,7 +10,6 @@ namespace Veltro.Controllers;
 /// <summary>Handles user authentication, customer self-registration, and OTP email verification.</summary>
 [ApiController]
 [Route("api/auth")]
-[AllowAnonymous]
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
@@ -23,6 +23,7 @@ public class AuthController : ControllerBase
 
     /// <summary>Authenticates a user and returns a JWT token.</summary>
     [HttpPost("login")]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Login([FromBody] LoginRequestDto dto)
@@ -43,6 +44,7 @@ public class AuthController : ControllerBase
     /// Call this before /register.
     /// </summary>
     [HttpPost("send-otp")]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SendOtp([FromBody] SendOtpRequestDto dto)
@@ -63,6 +65,7 @@ public class AuthController : ControllerBase
     /// Returns 200 on success; the OTP is consumed and cannot be reused.
     /// </summary>
     [HttpPost("verify-otp")]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public IActionResult VerifyOtp([FromBody] VerifyOtpRequestDto dto)
@@ -79,6 +82,7 @@ public class AuthController : ControllerBase
     /// The frontend must have successfully verified the OTP before calling this.
     /// </summary>
     [HttpPost("register")]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Register([FromBody] RegisterRequestDto dto)
@@ -91,6 +95,34 @@ public class AuthController : ControllerBase
         catch (InvalidOperationException ex)
         {
             return BadRequest(ApiResponse<object>.Fail(ex.Message));
+        }
+    }
+
+    /// <summary>Changes the password for the authenticated Staff or Customer user.</summary>
+    [HttpPut("change-password")]
+    [Authorize(Roles = "Staff,Customer")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordDto dto)
+    {
+        try
+        {
+            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            await _authService.ChangePasswordAsync(userId, dto);
+            return Ok(ApiResponse<object>.Ok(new { }, "Password updated successfully."));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(ApiResponse<object>.Fail(ex.Message));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ApiResponse<object>.Fail(ex.Message));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse<object>.Fail(ex.Message));
         }
     }
 }

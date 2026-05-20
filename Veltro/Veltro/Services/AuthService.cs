@@ -97,4 +97,27 @@ public class AuthService : IAuthService
             throw;
         }
     }
+
+    /// <summary>Updates the password for Staff or Customer accounts after verifying the current password.</summary>
+    public async Task ChangePasswordAsync(Guid userId, ChangePasswordDto dto)
+    {
+        var user = await _userRepo.GetByIdAsync(userId)
+            ?? throw new KeyNotFoundException("User not found.");
+
+        if (user.Role == UserRole.Admin)
+            throw new InvalidOperationException("Admin passwords cannot be changed through this endpoint.");
+
+        if (!user.IsActive)
+            throw new InvalidOperationException("Account is deactivated.");
+
+        if (!PasswordHelper.Verify(dto.CurrentPassword, user.PasswordHash))
+            throw new UnauthorizedAccessException("Current password is incorrect.");
+
+        if (PasswordHelper.Verify(dto.NewPassword, user.PasswordHash))
+            throw new InvalidOperationException("New password must be different from your current password.");
+
+        user.PasswordHash = PasswordHelper.Hash(dto.NewPassword);
+        _userRepo.Update(user);
+        await _userRepo.SaveChangesAsync();
+    }
 }
